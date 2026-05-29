@@ -1,0 +1,508 @@
+{
+  "name": "Explain My Codebase Agent Ingestion v2",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ingest-codebase",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "6813973b-0b56-4b7b-82ae-8b0c35dc73c3",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        640
+      ],
+      "webhookId": "4cb12453-bc4c-4efe-827c-997dbe48ae43"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "18e2e91e-cad2-4b58-b114-39d3a10ebfb1",
+              "leftValue": "={{ $json.query.sourceType }}",
+              "rightValue": "git",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d71c7b57-7fc5-4f9e-bf1e-a90bf89ae698",
+      "name": "IF Git",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        480,
+        640
+      ],
+      "alwaysOutputData": false,
+      "executeOnce": false,
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const chunkSize = 2000;\nconst chunkOverlap = 200;\n\nfunction chunkText(text, size, overlap) {\n  const chunks = [];\n  let start = 0;\n  \n  while (start < text.length) {\n    const end = Math.min(start + size, text.length);\n    chunks.push(text.slice(start, end));\n    start += size - overlap;\n  }\n  \n  return chunks;\n}\n\nconst allChunks = [];\n\nfor (const item of $input.all()) {\n  const { projectId, filePath, fullPath, fileName, extension, content } = item.json;\n  \n  try {\n    const chunks = chunkText(content, chunkSize, chunkOverlap);\n    \n    chunks.forEach((chunk, index) => {\n      allChunks.push({\n        projectId,\n        filePath,\n        fileName,\n        extension,\n        chunkIndex: index,\n        totalChunks: chunks.length,\n        content: chunk\n      });\n    });\n  } catch (error) {\n    console.error(`Error reading file ${fullPath}:`, error.message);\n  }\n}\n\nreturn allChunks.map(chunk => ({ json: chunk }));"
+      },
+      "id": "0e8d7543-3fd1-4c1d-940b-12a25f68e7a9",
+      "name": "Read and Chunk Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// const path = require(\"path\");\n\n// const allowedExtensions = [\n//   \".js\",\n//   \".jsx\",\n//   \".ts\",\n//   \".tsx\",\n//   \".json\",\n//   \".md\",\n//   \".py\",\n//   \".java\",\n//   \".go\",\n//   \".rb\",\n//   \".php\",\n//   \".cs\"\n// ];\n\n// const excludeDirs = [\n//   \"node_modules\",\n//   \".git\",\n//   \"dist\",\n//   \"build\",\n//   \".next\",\n//   \"coverage\",\n//   \"vendor\"\n// ];\n\n// const ignoredFiles = [\n//   \"package-lock.json\",\n//   \"yarn.lock\",\n//   \"pnpm-lock.yaml\"\n// ];\n\n// const filtered = [];\n\n// for (const item of items) {\n\n//   const file = item.json;\n\n//   // Skip directories\n//   if (file.type === \"dir\") {\n//     continue;\n//   }\n\n//   const filePath = file.path || \"\";\n//   const fileName = file.name || \"\";\n\n//   // Skip ignored files\n//   if (ignoredFiles.includes(fileName)) {\n//     continue;\n//   }\n\n//   // Skip excluded directories\n//   const isExcluded = excludeDirs.some(dir =>\n//     filePath.includes(`/${dir}/`) ||\n//     filePath.startsWith(`${dir}/`)\n//   );\n\n//   if (isExcluded) {\n//     continue;\n//   }\n\n//   // Extension check\n//   const ext = path.extname(fileName).toLowerCase();\n\n//   if (!allowedExtensions.includes(ext)) {\n//     continue;\n//   }\n\n//   filtered.push({\n//     json: file\n//   });\n// }\n\n// return filtered;\n\n\nconst path = require(\"path\");\nconst { randomUUID } = require(\"crypto\");\n\nconst allowedExtensions = [\n  \".js\",\n  \".jsx\",\n  \".ts\",\n  \".tsx\",\n  \".json\",\n  \".md\",\n  \".py\",\n  \".java\",\n  \".go\",\n  \".rb\",\n  \".php\",\n  \".cs\"\n];\n\nconst excludeDirs = [\n  \"node_modules\",\n  \".git\",\n  \"dist\",\n  \"build\",\n  \".next\",\n  \"coverage\",\n  \"vendor\"\n];\n\nconst ignoredFiles = [\n  \"package-lock.json\",\n  \"yarn.lock\",\n  \"pnpm-lock.yaml\"\n];\n\nconst projectId = randomUUID();\n\nconst files = $input.first().json.tree;\n\nconst filtered = [];\n\nfor (const file of files) {\n\n  // only actual files\n  if (file.type !== \"blob\") {\n    continue;\n  }\n\n  const filePath = file.path;\n  const fileName = path.basename(filePath);\n\n  // ignore excluded directories\n  const isExcluded = excludeDirs.some(dir =>\n    filePath.startsWith(dir + \"/\") ||\n    filePath.includes(\"/\" + dir + \"/\")\n  );\n\n  if (isExcluded) {\n    continue;\n  }\n\n  // ignore unwanted files\n  if (ignoredFiles.includes(fileName)) {\n    continue;\n  }\n\n  // extension filtering\n  const ext = path.extname(fileName).toLowerCase();\n\n  if (!allowedExtensions.includes(ext)) {\n    continue;\n  }\n\n  filtered.push({\n    json: {\n      path: filePath,\n      projectId\n    }\n  });\n}\n\nreturn filtered;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1264,
+        896
+      ],
+      "id": "a881e2db-cb96-400e-b420-c405c7b6c5f3",
+      "name": "Filter Repository Files"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const path = require('path');\n\n// Get file data from GitHub response\nconst fileData = $input.item.json;\nconst filePath = fileData.path;\nconst fileName = path.basename(filePath);\nconst extension = path.extname(filePath);\n\n// Decode base64 content\nlet content = '';\nif (fileData.content) {\n  content = Buffer.from(fileData.content, 'base64').toString('utf-8');\n}\n\n\n// Calculate chunk information\nconst maxChunkSize = 50000; // characters per chunk\nconst totalChunks = Math.ceil(content.length / maxChunkSize);\n\n// For now, return single chunk (can be extended for large files)\nconst chunkIndex = 0;\nconst chunkContent = content.substring(0, maxChunkSize);\n\nreturn {\n  filePath: $json.path ,\n  fileName: fileName,\n  extension: extension,\n  chunkIndex: chunkIndex,\n  totalChunks: totalChunks,\n  content: chunkContent\n};\n\n\n// const path = require('path');\n// const { randomUUID } = require(\"crypto\");\n\n// const fileData = $input.all()[0].json;\n\n// const filePath = fileData.path || '';\n// const fileName = path.basename(filePath);\n// const extension = path.extname(filePath);\n\n// let content = '';\n\n// if (typeof fileData.content === 'string') {\n//   try {\n//     content = Buffer.from(fileData.content, 'base64').toString('utf-8');\n//   } catch (e) {\n//     content = fileData.content;\n//   }\n// }\n\n// const projectId = randomUUID();\n\n// const maxChunkSize = 50000;\n// const totalChunks = Math.max(1, Math.ceil(content.length / maxChunkSize));\n\n// const items = [];\n\n// for (let i = 0; i < totalChunks; i++) {\n//   const start = i * maxChunkSize;\n//   const end = start + maxChunkSize;\n\n//   items.push({\n//     json: {\n//       projectId,\n//       fileName,\n//       extension,\n//       chunkIndex: i,\n//       totalChunks,\n//       content: content.substring(start, end) || \"\"\n//     }\n//   });\n// }\n\n// return items;"
+      },
+      "id": "39ff3f67-79f6-4781-9727-bc514e5be4e5",
+      "name": "Process File Content with chunks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2064,
+        912
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "7220feb4-4b11-4654-95ef-32d2c347f4fb",
+      "name": "Loop Over Files",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1536,
+        896
+      ],
+      "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "get",
+        "owner": {
+          "__rl": true,
+          "value": "={{ $('Get Repo Metadata').item.json.owner.login }}",
+          "mode": ""
+        },
+        "repository": {
+          "__rl": true,
+          "value": "={{ $('Get Repo Metadata').item.json.name }}",
+          "mode": "name"
+        },
+        "filePath": "={{ $json.path }}",
+        "asBinaryProperty": false,
+        "additionalParameters": {}
+      },
+      "id": "ff358abd-acd4-44e4-9250-9b52f8b29d30",
+      "name": "Get File Content",
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1.1,
+      "position": [
+        1792,
+        912
+      ],
+      "webhookId": "c1e82e9c-71c7-402e-9b21-032cee3eb1b4",
+      "credentials": {
+        "githubApi": {
+          "id": "v653QzGfM9lSqjCP",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const AdmZip = require('adm-zip');\nconst path = require('path');\n\nconst buffer = await this.helpers.getBinaryDataBuffer(0, 'zipFile');\n\nconst zip = new AdmZip(buffer);\n\nconst allowedExtensions = [\n  \".js\",\n  \".jsx\",\n  \".ts\",\n  \".tsx\",\n  \".json\",\n  \".md\",\n  \".py\",\n  \".java\",\n  \".go\",\n  \".rb\",\n  \".php\",\n  \".cs\"\n];\n\nconst excludeDirs = [\n  \"node_modules\",\n  \".git\",\n  \"dist\",\n  \"build\",\n  \".next\",\n  \"coverage\",\n  \"vendor\"\n];\n\nconst ignoredFiles = [\n  \"package-lock.json\"\n];\n\nconst out = [];\n\nfor (const entry of zip.getEntries()) {\n\n  // Skip folders\n  if (entry.isDirectory) continue;\n\n  const normalizedPath = entry.entryName.replace(/\\\\/g, '/');\n\n  // Skip excluded directories\n  const pathParts = normalizedPath.split('/');\n\n  const hasExcludedDir = pathParts.some(part =>\n    excludeDirs.includes(part)\n  );\n\n  if (hasExcludedDir) continue;\n\n  const fileName = path.basename(normalizedPath);\n\n  // Skip ignored files\n  if (ignoredFiles.includes(fileName)) continue;\n\n  const extension = path.extname(fileName);\n\n  // Skip non-allowed extensions\n  if (!allowedExtensions.includes(extension)) continue;\n\n  let content = '';\n\n  try {\n    content = entry.getData().toString('utf8');\n  } catch (err) {\n    console.log(`Failed reading ${normalizedPath}`);\n    continue;\n  }\n\n  out.push({\n    projectId:$input.first().json.projectId ,\n    filePath: normalizedPath,\n    fileName,\n    extension,\n    content\n  });\n}\n\nreturn out.map(item => ({\n  json: item\n}));"
+      },
+      "id": "b1891b0d-5569-4650-90f4-07e3d88dddf3",
+      "name": "Read ZIP In Memory",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const chunks = $input.all().map(item => item.json);\n\nconst embeddings = [];\n\nfor (const chunk of chunks) {\n  const data = await this.helpers.httpRequest({\n    method: \"POST\",\n    url: \"http://192.168.0.94:11434/api/embeddings\",\n    headers: {\n      \"Content-Type\": \"application/json\",\n    },\n    body: {\n      model: \"nomic-embed-text:latest\",\n      prompt: chunk.content,\n    },\n    json: true,\n  });\n\n  embeddings.push({\n    ...chunk,\n    embedding: data.embedding,\n  });\n}\n\nreturn embeddings.map(e => ({ json: e }));"
+      },
+      "id": "14e87e6b-8271-43af-8bc8-27b24b179f63",
+      "name": "Generate Embeddings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1824,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://48bf6d0b-e266-49a7-8965-2a5c7b3f3589.eu-west-1-0.aws.cloud.qdrant.io/collections/codebase_chunks/points/delete",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "api-key",
+              "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJtIiwic3ViamVjdCI6ImFwaS1rZXk6YjQyMjRhYWUtY2VlMy00Y2Q0LTk5NGMtM2U5YWNmOTgyNGM0In0.tieHZtTNyq5rDcTXiNQo2VOjLfdZiCbZ6CJdJVtr2Sw"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n{\n  filter: {\n    must: [\n      {\n        key: \"projectId\",\n        match: {\n          value:$items('Generate projectId')[0].json.projectId\n        }\n      }\n    ]\n  }\n}\n}}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "53cfa015-2cd5-46e8-84df-78a661ee6007",
+      "name": "Delete Existing Vectors",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        2096,
+        624
+      ],
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "jsCode": "const chunks = $(\"Generate Embeddings\").all().map(item => item.json);\n\nconst filePath =  $(\"Generate Embeddings\").all().map(item => item.json.filePath);\nconst projectId = $('Generate projectId').first().json.projectId\n\nfunction normalizeEmbedding(emb) {\n  // Case 1: already an array\n  if (Array.isArray(emb)) {\n    return emb;\n  }\n\n  // Case 2: stringified JSON array\n  if (typeof emb === \"string\") {\n    try {\n      const parsed = JSON.parse(emb);\n      if (!Array.isArray(parsed)) {\n        throw new Error(\"Parsed embedding is not an array\");\n      }\n      return parsed;\n    } catch (error) {\n      throw new Error(\"Embedding is a string but not a valid JSON array\");\n    }\n  }\n\n  // Case 3: wrapped object { embedding: [...] }\n  if (emb && Array.isArray(emb.embedding)) {\n    return emb.embedding;\n  }\n\n  throw new Error(`Invalid embedding format: ${typeof emb}`);\n}\n\nconst points = chunks.map((chunk) => {\n  const vector = normalizeEmbedding(chunk.embedding);\n\n  // Validate vector length (nomic-embed-text = 768 dimensions)\n  if (!Array.isArray(vector) || vector.length !== 768) {\n    throw new Error(\n      `Invalid vector length for chunk ${chunk.filePath || \"unknown\"}: ${\n        Array.isArray(vector) ? vector.length : \"not an array\"\n      }. Expected 768 dimensions.`\n    );\n  }\n\n  // Ensure all values are numbers\n  const numericVector = vector.map((value) => Number(value));\n\n  if (numericVector.some((value) => Number.isNaN(value))) {\n    throw new Error(\n      `Embedding contains non-numeric values in ${chunk.filePath || \"unknown\"}`\n    );\n  }\n\n  return {\n    // Use numeric IDs because Qdrant Cloud is strict about point IDs.\n    // Using sequential integers avoids issues with invalid string IDs.\n    id: chunk.chunkId || chunk.chunkIndex + 1,\n\n    vector: numericVector,\n\n    payload: {\n      projectId: String(chunk.projectId),\n      filePath: chunk.filePath || \"\",\n      fileName: chunk.fileName || \"\",\n      extension: chunk.extension || \"\",\n      chunkIndex: chunk.chunkIndex ?? 0,\n      totalChunks: chunk.totalChunks ?? 1,\n      content: chunk.content || \"\",\n    },\n  };\n});\n\n// Optional: Qdrant recommends batching large inserts.\n// This example sends all points in one request.\nconst response = await this.helpers.httpRequest({\n  method: \"PUT\",\n  url: \"https://48bf6d0b-e266-49a7-8965-2a5c7b3f3589.eu-west-1-0.aws.cloud.qdrant.io/collections/codebase_chunks/points?wait=true\",\n  headers: {\n    \"Content-Type\": \"application/json\",\n    \"api-key\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJtIiwic3ViamVjdCI6ImFwaS1rZXk6YjQyMjRhYWUtY2VlMy00Y2Q0LTk5NGMtM2U5YWNmOTgyNGM0In0.tieHZtTNyq5rDcTXiNQo2VOjLfdZiCbZ6CJdJVtr2Sw\"\n  },\n  body: {\n    points,\n  },\n  json: true,\n});\n\nreturn [\n  {\n    json: {\n      projectId,\n      message: \"Codebase indexed successfully\",\n      result: response,\n      chunksIndexed: points.length,\n      filePath,\n    },\n  },\n];"
+      },
+      "id": "4a4a34d3-86d2-4e97-8029-a0e05355789d",
+      "name": "Store Vectors in Qdrant",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2320,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "df80965b-250d-4996-b8cf-414deb77764c",
+      "name": "Respond to Ingest Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2544,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const { randomUUID } = require(\"crypto\");\n\nconst projectId = randomUUID();\n\nreturn items.map(item => {\n  return {\n    json: {\n      ...item.json,\n      projectId,\n    },\n    binary: item.binary,\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        640
+      ],
+      "id": "5dd3f96d-76e0-4cd3-9ddc-a135188b8f9e",
+      "name": "Generate projectId"
+    },
+    {
+      "parameters": {
+        "content": "## Codebase Ingestion\n\nThis section handles:\n- ZIP file upload\n- Git repository cloning\n- File extraction and scanning\n- Code chunking\n- Embedding generation\n- Vector storage in Qdrant",
+        "height": 632,
+        "width": 3484,
+        "color": 2
+      },
+      "id": "928f915c-ad8a-4e10-8710-2feeb4cfb27f",
+      "name": "Sticky Note af847ec0",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -464,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url + '/git/trees/' + $json.default_branch + '?recursive=1' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "n8n"
+            },
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ $json.private && $node[\"Webhook\"].json.body.githubToken \n    ? 'Bearer ' + $node[\"Webhook\"].json.body.githubToken \n    : undefined \n}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        992,
+        896
+      ],
+      "id": "70098499-d71b-4ecf-b05e-b15bf469d0c0",
+      "name": "Get Repo Tree"
+    },
+    {
+      "parameters": {
+        "url": "={{   'https://api.github.com/repos/' +   $json.body.repoUrl    .replace('https://github.com/', '')    .replace('.git', '')}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ $json.body.githubToken ? 'Bearer ' + $json.body.githubToken : '' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        736,
+        896
+      ],
+      "id": "f99423f7-50ac-465a-897f-d6df19ef61e5",
+      "name": "Get Repo Metadata"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Generate projectId",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Git": {
+      "main": [
+        [
+          {
+            "node": "Read ZIP In Memory",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Repo Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read and Chunk Files": {
+      "main": [
+        [
+          {
+            "node": "Generate Embeddings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Repository Files": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process File Content with chunks": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Files": {
+      "main": [
+        [
+          {
+            "node": "Generate Embeddings",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get File Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get File Content": {
+      "main": [
+        [
+          {
+            "node": "Process File Content with chunks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read ZIP In Memory": {
+      "main": [
+        [
+          {
+            "node": "Read and Chunk Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Embeddings": {
+      "main": [
+        [
+          {
+            "node": "Delete Existing Vectors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete Existing Vectors": {
+      "main": [
+        [
+          {
+            "node": "Store Vectors in Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Vectors in Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Respond to Ingest Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate projectId": {
+      "main": [
+        [
+          {
+            "node": "IF Git",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Repo Tree": {
+      "main": [
+        [
+          {
+            "node": "Filter Repository Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Repo Metadata": {
+      "main": [
+        [
+          {
+            "node": "Get Repo Tree",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "a11cfe94-95ec-4516-be8f-e91620a612ec",
+  "meta": {
+    "instanceId": "75416694fc09a09545b60fae421464ae3d50e6597affffcf89d4b8f7398c772c"
+  },
+  "id": "apaLS43PVduKFDU6",
+  "tags": []
+}

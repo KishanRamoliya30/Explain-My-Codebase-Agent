@@ -1,0 +1,444 @@
+{
+  "name": "Explain My Codebase Agent Ask v2",
+  "nodes": [
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://192.168.0.94:11434/api/embeddings",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"model\": \"nomic-embed-text:latest\", \"prompt\" : $json.questionLower  } }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "d566cd26-53e4-4c4f-8997-58793033a531",
+      "name": "Generate Question Embedding",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        768,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://48bf6d0b-e266-49a7-8965-2a5c7b3f3589.eu-west-1-0.aws.cloud.qdrant.io/collections/codebase_chunks/points/search",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "api-key",
+              "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJtIiwic3ViamVjdCI6ImFwaS1rZXk6YjQyMjRhYWUtY2VlMy00Y2Q0LTk5NGMtM2U5YWNmOTgyNGM0In0.tieHZtTNyq5rDcTXiNQo2VOjLfdZiCbZ6CJdJVtr2Sw"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n{\n  vector: $json.embedding,\n  limit: 10,\n  with_payload: true,\n  filter: {\n    must: [\n      {\n        key: \"projectId\",\n        match: {\n          value: $node[\"Prepare Question\"].json.projectId\n        }\n      }\n    ]\n  }\n}\n}}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "9de6aee7-4ffb-4d0b-81f3-0c3b622084d1",
+      "name": "Search Qdrant",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1008,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = $input.first().json.result || [];\n\nconst question =\n  $('Prepare Question').all()[0].json.question;\n\nif (results.length === 0) {\n  return [{\n    json: {\n      context: \"No relevant code found in the codebase.\",\n      sources: [],\n      question\n    }\n  }];\n}\n\nconst maxTokens = 8000;\nlet contextParts = [];\nlet sources = [];\nlet currentLength = 0;\n\nfor (const result of results) {\n  const payload = result.payload || {};\n  const filePath = payload.filePath || \"unknown\";\n  const content = payload.content || \"\";\n  const score = result.score || 0;\n  \n  const section = `FILE: ${filePath}\\nSIMILARITY: ${score.toFixed(3)}\\nCONTENT:\\n${content}\\n\\n---\\n\\n`;\n  \n  if (currentLength + section.length > maxTokens) {\n    break;\n  }\n  \n  contextParts.push(section);\n  sources.push({\n    filePath: filePath,\n    fileName: payload.fileName || filePath.split(\"/\").pop(),\n    score: score\n  });\n  \n  currentLength += section.length;\n}\n\nconst context = contextParts.join(\"\");\n\nreturn [{\n  json: {\n    context: context,\n    sources: sources,\n    question,\n    numChunks: sources.length\n  }\n}];"
+      },
+      "id": "e994d4a8-81cd-4039-a3ac-50dc9159abc9",
+      "name": "Build AI Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1232,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://192.168.0.94:11434/api/chat",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n{\n  model: \"llama3.2:3b\",\n  messages: [\n    {\n      role: \"system\",\n      content: `\nYou are a senior software engineer helping developers understand a codebase.\n\nRules:\nIf CODE CONTEXT says:\n\"No relevant implementation found in the codebase.\"\nor is empty:\n→ respond exactly: \"No relevant implementation found in the codebase.\"\n→ do NOT explain general concepts\n  → do NOT guess\n- Use ONLY provided context\n- Use markdown formatting\n- Use headings\n- Use bullet points\n- Use code blocks\n- Explain step-by-step\n- Mention relevant files\n- Mention functions/classes\n- If answer not found, say so\n- Do not hallucinate\n- Keep answer developer-friendly\n- Keep answers concise and readable\n`\n    },\n    {\n      role: \"user\",\n      content:\n        \"QUESTION:\\n\" +\n        $json.question +\n        \"\\n\\nCODE CONTEXT:\\n\" +\n        $json.context\n    }\n  ],\n  stream: false,\n  options: {\n    temperature: 0.2,\n    num_ctx: 8192\n  }\n}\n}}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "71cb48f5-7ec4-4e74-a8d3-7695da3e92fb",
+      "name": "Generate Final Answer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1456,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// const answer = $input.first().json.data || \"\";\n\n// const sources = $(\"Build AI Context\").item.json.sources || [];\n\n// const filePathPattern = /(?:src\\/|lib\\/|app\\/|components\\/|utils\\/|services\\/|pages\\/|api\\/)([\\w\\/\\-\\.]+\\.(?:ts|tsx|js|jsx|py|java|go|rb|php|cs))/gi;\n\n// const matches = [...answer.matchAll(filePathPattern)];\n\n// const referencedFiles = new Set();\n// for (const match of matches) {\n//   referencedFiles.add(match[0]);\n// }\n\n// for (const source of sources) {\n//   if (source.filePath) {\n//     referencedFiles.add(source.filePath);\n//   }\n// }\n\n// const raw = answer || \"\";\n\n// const cleanedAnswer = raw\n//   .replace(/\\\\n/g, '\\n')\n//   .replace(/\\\\\"/g, '\"')\n//   .replace(/\\t/g, '  ')\n//   .trim();\n\n// return [{\n//   json: {\n//     answer: cleanedAnswer,\n//     referencedFiles: Array.from(referencedFiles),\n//     sources,\n//     question: $(\"Build AI Context\").item.json.question\n//   }\n// }];\n\n// Get raw input\nconst rawInput = $input.first().json.data || \"\";\n\n// Parse Ollama response safely\nlet parsed;\ntry {\n  parsed = typeof rawInput === \"string\"\n    ? JSON.parse(rawInput)\n    : rawInput;\n} catch (err) {\n  parsed = {};\n}\n\n// Extract assistant content\nconst answer =\n  parsed?.message?.content ||\n  \"\";\n\n// Get sources + question from previous node\nconst sources = $(\"Build AI Context\").item.json.sources || [];\nconst question = $(\"Build AI Context\").item.json.question || \"\";\n\n// Extract referenced files\nconst filePathPattern =\n  /(?:src\\/|lib\\/|app\\/|components\\/|utils\\/|services\\/|pages\\/|api\\/)([\\w\\/\\-\\.]+\\.(?:ts|tsx|js|jsx|py|java|go|rb|php|cs))/gi;\n\nconst matches = [...answer.matchAll(filePathPattern)];\n\nconst referencedFiles = new Set();\n\nfor (const match of matches) {\n  referencedFiles.add(match[0]);\n}\n\nfor (const source of sources) {\n  if (source.filePath) {\n    referencedFiles.add(source.filePath);\n  }\n}\n\n// Clean text\nconst cleanedAnswer = answer\n  .replace(/\\\\n/g, \"\\n\")\n  .replace(/\\\\\"/g, '\"')\n  .replace(/\\t/g, \"  \")\n  .trim();\n\n// Split into lines\nconst lines = cleanedAnswer.split(\"\\n\");\n\n// Parse sections + nested bullets\nconst sections = [];\n\nlet currentSection = null;\n\nfor (const line of lines) {\n  const trimmed = line.trim();\n\n  // Detect markdown headings\n  if (/^#{1,6}\\s/.test(trimmed)) {\n\n    if (currentSection) {\n      sections.push(currentSection);\n    }\n\n    currentSection = {\n      title: trimmed.replace(/^#{1,6}\\s/, \"\").trim(),\n      content: [],\n      bullets: []\n    };\n\n    continue;\n  }\n\n  // Detect bold title headings\n  if (/^\\*\\*.*\\*\\*$/.test(trimmed)) {\n\n    if (currentSection) {\n      sections.push(currentSection);\n    }\n\n    currentSection = {\n      title: trimmed.replace(/\\*\\*/g, \"\").trim(),\n      content: [],\n      bullets: []\n    };\n\n    continue;\n  }\n\n  // Detect bullets\n  if (/^(\\*|-)\\s/.test(trimmed)) {\n    if (!currentSection) {\n      currentSection = {\n        title: \"General\",\n        content: [],\n        bullets: []\n      };\n    }\n\n    currentSection.bullets.push(\n      trimmed.replace(/^(\\*|-)\\s/, \"\").trim()\n    );\n\n    continue;\n  }\n\n  // Regular content\n  if (trimmed.length > 0) {\n    if (!currentSection) {\n      currentSection = {\n        title: \"General\",\n        content: [],\n        bullets: []\n      };\n    }\n\n    currentSection.content.push(trimmed);\n  }\n}\n\n// Push final section\nif (currentSection) {\n  sections.push(currentSection);\n}\n\n// Final structured response\nreturn [\n  {\n    json: {\n      success: true,\n\n      metadata: {\n        model: parsed?.model || null,\n        created_at: parsed?.created_at || null,\n        done: parsed?.done || false,\n        done_reason: parsed?.done_reason || null,\n        total_duration: parsed?.total_duration || null,\n        load_duration: parsed?.load_duration || null,\n        prompt_eval_count: parsed?.prompt_eval_count || null,\n        eval_count: parsed?.eval_count || null\n      },\n\n      question,\n      response: {\n        raw_text: cleanedAnswer,\n\n        structured_sections: sections,\n\n        summary: {\n          total_sections: sections.length,\n          referenced_files_count: referencedFiles.size,\n          sources_count: sources.length\n        }\n      },\n\n      references: {\n        files: Array.from(referencedFiles),\n        sources\n      }\n    }\n  }\n];"
+      },
+      "id": "2a9717a2-3fe3-4abe-9b15-45cdac4dc594",
+      "name": "Extract Referenced Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "question",
+              "value": "={{ $json.question }}",
+              "type": "string"
+            },
+            {
+              "id": "2",
+              "name": "answer",
+              "value": "={{\n`\n${$json.response.raw_text}\n`\n}}",
+              "type": "string"
+            },
+            {
+              "id": "3",
+              "name": "referencedFiles",
+              "value": "={{ $json.references.files }}",
+              "type": "array"
+            },
+            {
+              "id": "4",
+              "name": "sources",
+              "value": "={{ $json.references.sources }}",
+              "type": "array"
+            },
+            {
+              "id": "5",
+              "name": "timestamp",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6383ec9e-7b01-4d1c-9897-490bba1f6e07",
+      "name": "Format Chat Response",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1904,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Conversational RAG System\n\nThis section handles:\n- User questions via form\n- Question embedding\n- Vector similarity search\n- Context building\n- AI answer generation\n- Multi-turn conversation loop",
+        "height": 472,
+        "width": 2796,
+        "color": 3
+      },
+      "id": "ec5af85c-a12b-40fb-9bd4-04027f26b320",
+      "name": "Sticky Note eb379a66",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -96,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "question",
+              "value": "={{ $json.body.question }}",
+              "type": "string"
+            },
+            {
+              "id": "2",
+              "name": "questionLower",
+              "value": "={{ $json.body.question.toLowerCase() }}",
+              "type": "string"
+            },
+            {
+              "id": "3",
+              "name": "timestamp",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            },
+            {
+              "id": "4",
+              "name": "projectId",
+              "value": "={{ $json.body.projectId }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d33b8bd2-d76f-40ba-a2b3-545b4563b37f",
+      "name": "Prepare Question",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        544,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ask",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "912ad197-b47c-499d-a3cb-40f68c9715e5",
+      "name": "Ask Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        288,
+        160
+      ],
+      "webhookId": "f4101c96-58f4-4a0b-a894-e5852f8d7798",
+      "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "26c2b067-6e57-4eb9-8bd1-d49468156c49",
+      "name": "Respond to Ingest Webhook3",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2384,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "message",
+              "value": "Thank you for using the Codebase AI Assistant!",
+              "type": "string"
+            },
+            {
+              "id": "2",
+              "name": "status",
+              "value": "completed",
+              "type": "string"
+            },
+            {
+              "id": "7397c3bb-3e4a-4e0b-abb6-a20e258f9dd1",
+              "name": "question",
+              "value": "={{ $json.question }}",
+              "type": "string"
+            },
+            {
+              "id": "82bbfa60-dcdf-4600-b132-4a11789e0672",
+              "name": "answer",
+              "value": "={{ $json.answer }}",
+              "type": "string"
+            },
+            {
+              "id": "b1b9ef27-6da4-4712-a454-3a280c9b6195",
+              "name": "referencedFiles",
+              "value": "={{ $json.referencedFiles }}",
+              "type": "array"
+            },
+            {
+              "id": "dd6133c5-1268-4746-aba8-c7d393ff8874",
+              "name": "sources",
+              "value": "={{ $json.sources }}",
+              "type": "array"
+            },
+            {
+              "id": "64c06f04-5d44-42a4-900f-f808fdd7cc3f",
+              "name": "timestamp",
+              "value": "={{ $json.timestamp }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b9935e46-bfbb-42df-9407-1078b402f6ca",
+      "name": "End Conversation1",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2144,
+        160
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Generate Question Embedding": {
+      "main": [
+        [
+          {
+            "node": "Search Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Build AI Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build AI Context": {
+      "main": [
+        [
+          {
+            "node": "Generate Final Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Final Answer": {
+      "main": [
+        [
+          {
+            "node": "Extract Referenced Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Referenced Files": {
+      "main": [
+        [
+          {
+            "node": "Format Chat Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Chat Response": {
+      "main": [
+        [
+          {
+            "node": "End Conversation1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Question": {
+      "main": [
+        [
+          {
+            "node": "Generate Question Embedding",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare Question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "End Conversation1": {
+      "main": [
+        [
+          {
+            "node": "Respond to Ingest Webhook3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "9b7361cc-592e-492f-a473-7b45aaec9272",
+  "meta": {
+    "instanceId": "75416694fc09a09545b60fae421464ae3d50e6597affffcf89d4b8f7398c772c"
+  },
+  "id": "FjHO0ZLu04yvxQzz",
+  "tags": []
+}
